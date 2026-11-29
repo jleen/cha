@@ -23,6 +23,7 @@ use cha_core::search;
 thread_local! {
     static LISTS: RefCell<Vec<NamedWordList>> = const { RefCell::new(Vec::new()) };
     static OUT: RefCell<String> = const { RefCell::new(String::new()) };
+    static BUILDER: RefCell<Option<WordListBuilder>> = const { RefCell::new(None) };
 }
 
 /// Allocate `len` bytes for JS to write a string into.
@@ -51,16 +52,43 @@ unsafe fn arg<'a>(ptr: *const u8, len: usize) -> &'a str {
     std::str::from_utf8(std::slice::from_raw_parts(ptr, len)).unwrap_or("")
 }
 
-/// Replace the dictionary with one list built from `text`. Returns the word count.
+/// Start building a new dictionary, discarding any half-built one. Follow with
+/// one [`cha_add`] per source, in display order, then [`cha_finish`].
+#[no_mangle]
+pub extern "C" fn cha_begin() {
+    BUILDER.with(|b| *b.borrow_mut() = Some(WordListBuilder::new()));
+}
+
+/// Add one named source — the built-in list or a bundled dictionary — to the
+/// dictionary being built. Dedup spans every source added since [`cha_begin`]
+/// (first seen wins), exactly as the desktop app merges its embedded list with
+/// its `dictionaries/` folder; see `WordListBuilder` for why that must be one
+/// builder rather than separately loaded lists.
 ///
 /// # Safety
-/// See [`arg`].
+/// See [`arg`], for both strings.
 #[no_mangle]
-pub unsafe extern "C" fn cha_load(ptr: *const u8, len: usize) -> usize {
-    let mut builder = WordListBuilder::new();
-    builder.begin_source("Built-in");
-    builder.add_str(arg(ptr, len));
-    let lists = builder.finish_grouped();
+pub unsafe extern "C" fn cha_add(
+    name_ptr: *const u8,
+    name_len: usize,
+    text_ptr: *const u8,
+    text_len: usize,
+) {
+    BUILDER.with(|b| {
+        if let Some(builder) = b.borrow_mut().as_mut() {
+            builder.begin_source(arg(name_ptr, name_len));
+            builder.add_str(arg(text_ptr, text_len));
+        }
+    });
+}
+
+/// Replace the searchable dictionary with the one built since [`cha_begin`].
+/// Returns the total word count; empty lists are dropped, as on the desktop.
+#[no_mangle]
+pub extern "C" fn cha_finish() -> usize {
+    let lists = BUILDER
+        .with(|b| b.borrow_mut().take())
+        .map_or_else(Vec::new, WordListBuilder::finish_grouped);
     let count = lists.iter().map(|l| l.words.len()).sum();
     LISTS.with(|l| *l.borrow_mut() = lists);
     count

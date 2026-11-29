@@ -13,17 +13,22 @@ const w = instance.exports;
 const enc = new TextEncoder();
 const dec = new TextDecoder();
 
-function call(f, s) {
+function withString(s, f) {
   const b = enc.encode(s);
   const p = w.cha_alloc(b.length);
   new Uint8Array(w.memory.buffer, p, b.length).set(b);
-  const r = w[f](p, b.length);
+  const r = f(p, b.length);
   w.cha_free(p, b.length);
   return r;
 }
+const call = (f, s) => withString(s, (p, n) => w[f](p, n));
 
 const t0 = performance.now();
-const count = call("cha_load", readFileSync(wordsPath, "utf8"));
+w.cha_begin();
+withString("Built-in", (np, nn) =>
+  withString(readFileSync(wordsPath, "utf8"), (tp, tn) => w.cha_add(np, nn, tp, tn)),
+);
+const count = w.cha_finish();
 console.error(`loaded ${count} words in ${(performance.now() - t0).toFixed(0)} ms`);
 
 const corpus = readFileSync(0, "utf8").trim().split("\n").map((l) => l.split("\t"));

@@ -7,8 +7,12 @@
 // slow pattern would freeze typing exactly like the desktop app's main thread
 // would (see `#[tauri::command(async)]` in lib.rs).
 //
-// The word list is fetched separately from the module so each is cached on its
-// own, and so swapping words.txt on a fork needs no rebuild.
+// The word lists are fetched separately from the module so each is cached on
+// its own: words.txt as "Built-in", then whatever build.sh --dict-dir bundled,
+// listed in order by dictionaries.json. They merge exactly as the desktop app
+// merges its embedded list with its dictionaries/ folder — one builder, dedup
+// across every list, first seen wins — and a list that fails to load is warned
+// about and skipped, as an unreadable file is there.
 
 const enc = new TextEncoder();
 const dec = new TextDecoder();
@@ -34,24 +38,50 @@ function output() {
   return dec.decode(view);
 }
 
+// Resolves to the text, or null — with a warning unless it's simply absent —
+// so one missing or broken list never costs the others.
+async function fetchText(url, { optional = false } = {}) {
+  try {
+    const r = await fetch(url);
+    if (r.ok) return await r.text();
+    if (!(optional && r.status === 404)) console.warn(`cha: could not load ${url}: ${r.status}`);
+  } catch (e) {
+    console.warn(`cha: could not load ${url}: ${e}`);
+  }
+  return null;
+}
+
 const ready = (async () => {
-  const [module, words] = await Promise.all([
+  const [module, words, manifest] = await Promise.all([
     // instantiateStreaming insists on `Content-Type: application/wasm`, which
     // not every static host sends; fall back to buffering rather than failing.
     WebAssembly.instantiateStreaming(fetch("cha_wasm.wasm"), {}).catch(async () =>
       WebAssembly.instantiate(await (await fetch("cha_wasm.wasm")).arrayBuffer(), {}),
     ),
-    fetch("words.txt").then((r) => (r.ok ? r.text() : null)),
+    fetchText("words.txt", { optional: true }),
+    fetchText("dictionaries.json", { optional: true }),
   ]);
   wasm = module.instance.exports;
-  if (words === null) {
-    dictError = "No word list found. This build of Cha shipped without words.txt.";
-    return;
+
+  let extra = [];
+  try {
+    extra = manifest ? JSON.parse(manifest) : [];
+  } catch (e) {
+    console.warn(`cha: ignoring malformed dictionaries.json: ${e}`);
   }
+  const lists = [{ name: "Built-in", text: words }];
+  const texts = await Promise.all(extra.map((d) => fetchText(d.file)));
+  extra.forEach((d, i) => lists.push({ name: d.name, text: texts[i] }));
+
   const t0 = performance.now();
-  const count = withString(words, (p, n) => wasm.cha_load(p, n));
+  wasm.cha_begin();
+  for (const { name, text } of lists) {
+    if (text === null) continue;
+    withString(name, (np, nn) => withString(text, (tp, tn) => wasm.cha_add(np, nn, tp, tn)));
+  }
+  const count = wasm.cha_finish();
   console.log(`cha: loaded ${count} words in ${(performance.now() - t0).toFixed(0)} ms`);
-  if (count === 0) dictError = "No word list found. words.txt is empty.";
+  if (count === 0) dictError = "No word list found. This build of Cha shipped without one.";
 })();
 
 const commands = {

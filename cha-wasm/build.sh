@@ -8,12 +8,42 @@
 # Needs only `rustup target add wasm32-unknown-unknown` — no wasm-bindgen, no
 # Node, no bundler — and plain POSIX tools, so it runs on macOS as well as Linux.
 #
-# Usage: cha-wasm/build.sh            then e.g.  python3 -m http.server -d cha-wasm/dist
+# Usage: cha-wasm/build.sh [--dict-dir DIR] [--out DIR]
+#
+#   --dict-dir DIR  also bundle every word list in DIR, exactly as if it were the
+#                   desktop app's dictionaries/ folder: each regular, non-hidden
+#                   file (symlinks followed, subdirectories ignored), in sorted
+#                   order, listed under its file name minus the extension, and
+#                   deduplicated against the built-in list and each other.
+#                   Defaults to $CHA_DICT_DIR, the same variable cha-web reads.
+#   --out DIR       build there instead of cha-wasm/dist.
+#
+# then e.g.  python3 -m http.server -d cha-wasm/dist
 set -eu
 
 here=$(cd "$(dirname "$0")" && pwd)
 root=$(cd "$here/.." && pwd)
 dist=$here/dist
+dict_dir=${CHA_DICT_DIR:-}
+
+while [ $# -gt 0 ]; do
+  case $1 in
+    --dict-dir) dict_dir=${2:?--dict-dir needs a directory}; shift 2 ;;
+    --out) dist=${2:?--out needs a directory}; shift 2 ;;
+    -h | --help) sed -n '2,/^set -eu/p' "$0" | sed '$d; s/^# \{0,1\}//'; exit 0 ;;
+    *) echo "unknown argument: $1 (try --help)" >&2; exit 1 ;;
+  esac
+done
+if [ -n "$dict_dir" ] && [ ! -d "$dict_dir" ]; then
+  echo "--dict-dir $dict_dir is not a directory" >&2
+  exit 1
+fi
+# dist/ is wiped below. Refuse to wipe a directory that isn't a previous build:
+# a mistyped --out must not be able to delete something else.
+if [ -d "$dist" ] && [ -n "$(ls -A "$dist")" ] && [ ! -f "$dist/sw.js" ]; then
+  echo "refusing to replace $dist: not empty, and not a previous build (no sw.js)" >&2
+  exit 1
+fi
 icons=$root/cha-gui/src-tauri/icons
 apple_icons=$root/cha-gui/src-tauri/gen/apple/Assets.xcassets/AppIcon.appiconset
 
@@ -31,6 +61,35 @@ if [ -f "$root/words.txt" ]; then
   cp "$root/words.txt" "$dist/"
 else
   echo "warning: no words.txt at the repo root; the page will say so" >&2
+fi
+
+# Bundled dictionaries. Copied as dictionaries/1.txt, 2.txt, ... so no file name
+# has to survive a URL or the word-split hashing loop below; their display names
+# and order live in dictionaries.json, which worker.js reads. The selection rules
+# mirror cha_core::dictionary::load_dir — keep the two in step. An unreadable
+# file is warned about and skipped, as there.
+if [ -n "$dict_dir" ]; then
+  mkdir -p "$dist/dictionaries"
+  found=$dist/.found
+  find -L "$dict_dir" -maxdepth 1 -type f ! -name '.*' | LC_ALL=C sort > "$found"
+  n=0
+  entries=""
+  while IFS= read -r f; do
+    if ! cp "$f" "$dist/dictionaries/$((n + 1)).txt" 2>/dev/null; then
+      echo "warning: could not read $f; skipping it" >&2
+      continue
+    fi
+    n=$((n + 1))
+    base=${f##*/}
+    # The file stem, as list_name() takes it; control characters dropped and
+    # quotes escaped so the name is a valid JSON string.
+    name=$(printf '%s' "${base%.*}" | tr -d '\000-\037' | sed 's/\\/\\\\/g; s/"/\\"/g')
+    entries="$entries${entries:+,}
+  {\"name\": \"$name\", \"file\": \"dictionaries/$n.txt\"}"
+    echo "bundled dictionary: $name ($base)"
+  done < "$found"
+  rm "$found"
+  printf '[%s\n]\n' "$entries" > "$dist/dictionaries.json"
 fi
 
 # Every icon is one the native apps already ship, copied rather than resized

@@ -35,10 +35,23 @@ jobs:
 
       - uses: Swatinem/rust-cache@v2
 
+      # Bundled dictionaries first, into a scratch directory, so nothing from the
+      # fixture can reach the published dist/. The runner's preinstalled Node is
+      # enough; the tests use only built-ins.
+      - name: Dictionary bundling tests
+        run: |
+          cha-wasm/build.sh --dict-dir cha-wasm/tests/dicts --out "$RUNNER_TEMP/dist-fixture"
+          node cha-wasm/test.mjs "$RUNNER_TEMP/dist-fixture" --fixture
+
+      # A fork can bundle its own word lists with no workflow edit: commit them
+      # to a folder and set the repository variable CHA_DICT_DIR to its path
+      # (Settings → Secrets and variables → Actions → Variables). Unset, it's
+      # empty and nothing extra is bundled.
       - name: Build dist/
+        env:
+          CHA_DICT_DIR: ${{ vars.CHA_DICT_DIR }}
         run: cha-wasm/build.sh
 
-      # The runner's preinstalled Node is enough; the tests use only built-ins.
       - name: Contract tests
         run: node cha-wasm/test.mjs
 

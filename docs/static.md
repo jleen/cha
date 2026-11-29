@@ -22,6 +22,7 @@ on a laptop.
 ```
 cha-wasm/build.sh                                   # → cha-wasm/dist/
 node cha-wasm/test.mjs                              # contract tests on dist/
+cha-wasm/build.sh --dict-dir ~/words                # also bundle extra word lists
 python3 -m http.server -d cha-wasm/dist 8765        # try it locally
 rsync -a --delete cha-wasm/dist/ host:/srv/cha/     # deploy anywhere
 ```
@@ -40,7 +41,8 @@ no bundler; `build.sh` uses POSIX tools only and runs on macOS too.
 | `cha-wasm/www/head.html` | spliced into the *copied* `index.html`: transport marker and PWA links |
 | `cha-wasm/www/pwa.js`, `manifest.webmanifest` | service worker registration, install metadata |
 | `cha-wasm/build.sh` | assembles `dist/` |
-| `cha-wasm/test.mjs` | `dist/` completeness and worker protocol tests, under Node |
+| `cha-wasm/test.mjs` | `dist/` completeness and worker protocol tests, under Node; `--fixture` adds dictionary-bundling checks |
+| `cha-wasm/tests/dicts/` | fixture for those checks: one file per `load_dir` rule |
 | `cha-wasm/bench.mjs` | times the module over `perf.rs`'s corpus, under Node |
 | `.github/workflows/pages.yml` | build, test, publish to GitHub Pages on push to `main` |
 
@@ -98,8 +100,9 @@ the device sniffing AGENTS.md forbids.
 ## Why a raw ABI rather than wasm-bindgen
 
 The goal is hackability, and wasm-bindgen adds a CLI that must match the crate's
-version exactly, plus generated glue to ship. The raw ABI is five exports
-(`cha_alloc`, `cha_free`, `cha_load`, `cha_search`, `cha_out_ptr`/`cha_out_len`)
+version exactly, plus generated glue to ship. The raw ABI is a handful of exports
+(`cha_alloc`/`cha_free`; `cha_begin`, `cha_add` per list, `cha_finish`;
+`cha_search`; `cha_out_ptr`/`cha_out_len`)
 and about 30 lines of marshalling in `worker.js`. Strings cross as UTF-8; results
 come back through a buffer the module owns, valid until the next call.
 `worker.js` re-reads `memory.buffer` after every call, because any allocation
@@ -142,6 +145,41 @@ limits still bound it, as everywhere else.
 - **Service workers need a secure context**: HTTPS, or `localhost`. Over plain
   HTTP to a LAN address the page still works, just without offline use or
   install. GitHub Pages and most static hosts provide HTTPS.
+
+## Bundled dictionaries
+
+`build.sh --dict-dir DIR` (or `$CHA_DICT_DIR`, the variable `cha-web` reads)
+bundles extra word lists that behave as if they were in the desktop app's
+`dictionaries/` folder: the same results, the same per-list headings, the same
+deduplication.
+
+- **The selection is `cha_core::dictionary::load_dir`'s, re-implemented in shell**:
+  every regular, non-hidden file (symlinks followed, subdirectories ignored), in
+  byte-sorted order, named by its file stem (`beta.words.txt` → `beta.words`),
+  and an unreadable file warned about and skipped. It has to be shell because the
+  static build picks its files when it is built, not when the page runs. A doc
+  comment on `load_dir` points back here; change both together.
+- **Loading is the same code, not a copy.** `worker.js` feeds `words.txt` as
+  "Built-in" and then each bundled list, in order, into one `WordListBuilder`
+  (`cha_begin` / `cha_add` / `cha_finish`). Deduplication therefore spans every
+  list with first seen winning, empty lists disappear, and accents are folded
+  for matching but kept for display, all exactly as on the desktop.
+- **On disk:** `dist/dictionaries/1.txt, 2.txt, …`, with names and order in
+  `dist/dictionaries.json`. Numbered copies mean no file name has to survive a
+  URL, a JSON string or the shell's word-splitting. A list that fails to fetch
+  is warned about and skipped, so one bad list doesn't cost the others.
+- **Pinned by** `cha-wasm/tests/dicts/` and `test.mjs --fixture`, which CI runs
+  into a scratch directory before building the real `dist/`. Its results were
+  also checked by hand against `cha-web --dict-dir` on the same folder, since
+  `cha-web` calls `load_dir` itself. Don't put a README in that folder: it would
+  be bundled as a dictionary, just as it would on the desktop.
+- **On GitHub Pages:** commit the lists to a folder in the fork and set the
+  repository variable `CHA_DICT_DIR` to its path. The workflow passes it
+  through, with no edit needed.
+- **Cost:** the service worker precaches everything in `dist/`, so every bundled
+  list is part of the first download. That's fine for word lists the size of
+  `words.txt`; a list of millions of entries is a real first-visit cost on a
+  phone.
 
 ## Deploying
 

@@ -113,6 +113,11 @@ pub struct NamedWordList {
 ///
 /// Errors go to stderr rather than being returned: every caller's policy is to
 /// continue, and a server logs them while a desktop app has nowhere to show them.
+///
+/// **`cha-wasm/build.sh --dict-dir` re-implements this selection in shell**,
+/// because the static build picks its files at build time, not run time. Change
+/// the policy here and change it there too; `cha-wasm/tests/dicts` and
+/// `test.mjs --fixture` pin the shared behavior.
 pub fn load_dir(dir: &Path, builder: &mut WordListBuilder) {
     let entries = match std::fs::read_dir(dir) {
         Ok(entries) => entries,

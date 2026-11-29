@@ -6,11 +6,24 @@
 // with `self` and `fetch` stubbed, `fetch` reading straight from dist/.
 //
 // Usage: cha-wasm/build.sh && node cha-wasm/test.mjs
+//        cha-wasm/build.sh --dict-dir cha-wasm/tests/dicts --out DIR \
+//          && node cha-wasm/test.mjs DIR --fixture
+//
+// --fixture adds checks that bundled dictionaries behave as the desktop app's
+// dictionaries/ folder does. Each file in tests/dicts exercises one rule of
+// cha_core::dictionary::load_dir, which build.sh --dict-dir mirrors: `.hidden`
+// and `nested/` are skipped, `empty.txt` yields no list, `beta.words.txt` is
+// named `beta.words`, `CAT` dedups into the built-in list, and `chafixshared`
+// stays under `alpha`, the first list that has it. Don't add a README there:
+// it would be bundled as a dictionary too, as it would on the desktop.
 import { readFileSync, readdirSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
 import vm from "node:vm";
 
-const dist = new URL("dist/", import.meta.url).pathname;
+const args = process.argv.slice(2);
+const fixture = args.includes("--fixture");
+const distArg = args.find((a) => !a.startsWith("--"));
+const dist = distArg ? join(distArg, "/") : new URL("dist/", import.meta.url).pathname;
 let fails = 0;
 function check(name, cond, detail = "") {
   console.log(`${cond ? "  ok  " : "  FAIL"} ${name}${cond ? "" : `  ${detail}`}`);
@@ -47,7 +60,12 @@ check("manifest icons exist", icons.every((i) => built.includes(i)), icons.join(
 const replies = new Map();
 const self = { postMessage: (m) => replies.get(m.id)(m) };
 const fetchDist = async (url) => {
-  const body = readFileSync(join(dist, url));
+  let body;
+  try {
+    body = readFileSync(join(dist, url));
+  } catch {
+    return new Response("Not found", { status: 404 }); // as a static host would
+  }
   const type = url.endsWith(".wasm") ? "application/wasm" : "text/plain";
   return new Response(body, { headers: { "Content-Type": type } });
 };
@@ -69,7 +87,7 @@ check('platform answers "web"', r.ok && r.value === "web", JSON.stringify(r));
 r = await send("dict_status");
 check("dict_status is null with a word list", r.ok && r.value === null, JSON.stringify(r));
 r = await send("search", { pattern: "c.t" });
-check("search resolves with a SearchResult", r.ok && r.value.total > 0 && r.value.list_count === 1, JSON.stringify(r).slice(0, 200));
+check("search resolves with a SearchResult", r.ok && r.value.total > 0 && r.value.list_count === (fixture ? 3 : 1), JSON.stringify(r).slice(0, 200));
 check("rows carry word/unused/extra", r.ok && ["word", "unused", "extra"].every((k) => k in r.value.groups[0].matches[0]));
 r = await send("search", { pattern: "c[at" });
 check("a bad pattern rejects with a BARE STRING", !r.ok && typeof r.error === "string" && r.error.length > 0, JSON.stringify(r));
@@ -79,6 +97,28 @@ r = await send("search", {});
 check("a missing pattern rejects with a string", !r.ok && typeof r.error === "string", JSON.stringify(r));
 r = await send("nope");
 check("an unknown command rejects with a string", !r.ok && typeof r.error === "string", JSON.stringify(r));
+
+// --- bundled dictionaries (tests/dicts) ----------------------------------------
+if (fixture) {
+  const words = (rows) => rows.flatMap((g) => g.matches.map((m) => `${g.list}:${m.word}`));
+  r = await send("search", { pattern: "chafix*" });
+  check(
+    "bundled lists are grouped, ordered, and deduped across lists",
+    r.ok && words(r.value.groups).join(" ") === "alpha:chafixalpha alpha:chafixshared beta.words:chafixbeta",
+    JSON.stringify(r.value?.groups),
+  );
+  check("empty files yield no list (Built-in, alpha, beta.words)", r.ok && r.value.list_count === 3, r.value?.list_count);
+  r = await send("search", { pattern: "cat" });
+  check("a word already built in stays under Built-in", r.ok && words(r.value.groups).join(" ") === "Built-in:cat", JSON.stringify(r.value?.groups));
+  r = await send("search", { pattern: "eclairfix" });
+  check("bundled words fold and keep their accents", r.ok && words(r.value.groups).join(" ") === "alpha:éclairfix", JSON.stringify(r.value?.groups));
+  const manifest = JSON.parse(readFileSync(join(dist, "dictionaries.json"), "utf8"));
+  check(
+    "hidden files, subdirectories are not bundled",
+    manifest.map((d) => d.name).join(" ") === "alpha beta.words empty",
+    JSON.stringify(manifest),
+  );
+}
 
 if (fails) {
   console.log(`${fails} FAILED`);
