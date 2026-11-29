@@ -84,6 +84,11 @@ const send = (command, args) =>
 
 let r = await send("platform");
 check('platform answers "web"', r.ok && r.value === "web", JSON.stringify(r));
+// build.sh pre-renders the layout main.js derives from `platform`; it must be
+// the layout of the platform the worker actually reports.
+check("index.html's body carries the platform's class", index.includes(`<body class="${r.value}">`));
+const helpTag = index.match(/<button[^>]*id="help"[^>]*>/)?.[0] ?? "";
+check("the ? button is shown from the start, as on every non-desktop platform", helpTag && !/\bhidden\b/.test(helpTag), helpTag);
 r = await send("dict_status");
 check("dict_status is null with a word list", r.ok && r.value === null, JSON.stringify(r));
 r = await send("search", { pattern: "c.t" });

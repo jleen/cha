@@ -98,11 +98,16 @@ const commands = {
   },
 };
 
+// Commands that answer without the word list. `platform` is one so the page can
+// lay itself out (body.web's column width, the ? button) at once instead of
+// after the load; main.js waits on dict_status for that, and says so.
+const immediate = new Set(["platform"]);
+
 self.onmessage = async ({ data: { id, command, args } }) => {
   try {
-    await ready;
     const handler = commands[command];
     if (!handler) throw `Unknown command: ${command}`;
+    if (!immediate.has(command)) await ready;
     self.postMessage({ id, ok: true, value: handler(args ?? {}) });
   } catch (e) {
     self.postMessage({ id, ok: false, error: typeof e === "string" ? e : String(e) });

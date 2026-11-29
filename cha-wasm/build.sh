@@ -119,6 +119,17 @@ sed "/<meta charset=\"UTF-8\" \/>/r $here/www/head.html" "$dist/index.html" > "$
 mv "$dist/index.html.tmp" "$dist/index.html"
 grep -q 'name="cha-transport"' "$dist/index.html" || { echo "head injection failed" >&2; exit 1; }
 
+# Render the "web" layout from the first paint. main.js would otherwise apply it
+# only once the worker answers `platform`, a visible moment after the page
+# appears, so the input jumped from full width to its column. That's no guess:
+# this build's platform is always "web" (worker.js hardcodes it, and test.mjs
+# checks the two agree), and main.js re-applying both is a no-op. So: body gets
+# its platform class, and the ? button that init() unhides for non-desktop
+# platforms loses `hidden`.
+sed -e 's|<body>|<body class="web">|' -e '/id="help"/,/^ *>$/{/^ *hidden$/d;}' "$dist/index.html" > "$dist/index.html.tmp"
+mv "$dist/index.html.tmp" "$dist/index.html"
+grep -q '<body class="web">' "$dist/index.html" || { echo "body class injection failed" >&2; exit 1; }
+
 # The service worker's precache list is every file built so far, plus "./" for
 # the bare start URL. Its build id is the version plus a hash of all of them —
 # see www/sw.js for why the hash is what triggers an update.

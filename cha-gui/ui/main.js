@@ -34,8 +34,20 @@ let latestSearch = 0;
 // On startup, ask the backend whether a word list is available. If not, show a
 // friendly notice (with the exact path the file belongs at) and disable input,
 // so an empty result area isn't mistaken for "no matches".
+//
+// In the static build this is also where startup waits for the word list to
+// load (see announceLoading). If the module itself failed to load, the worker
+// rejects; that reason is shown the same way, since either way there are no
+// words to search.
 async function checkDict(platform) {
-  const message = await invoke("dict_status");
+  const doneLoading = window.chaLoadsWordList ? announceLoading() : () => {};
+  let message;
+  try {
+    message = await invoke("dict_status");
+  } catch (e) {
+    message = String(e);
+  }
+  doneLoading();
   if (!message) return;
   input.disabled = true;
   input.placeholder = "Word list unavailable";
@@ -147,6 +159,32 @@ window.addEventListener("popstate", () => {
 window.addEventListener("keydown", (e) => {
   if (e.key === "Escape") closeHelp();
 });
+
+// The static build fetches and loads its word list in the page, and the worker
+// holds every search until that's done, so on a first visit dict_status can take
+// seconds. While it does, lock the input and say so in it, but only once it's
+// actually slow: a reload from the service worker's cache is ready in tens of
+// milliseconds, and a notice that flashes up and vanishes is worse than none.
+// Returns the function that takes the notice down.
+const LOADING_NOTICE_DELAY_MS = 300;
+function announceLoading() {
+  const placeholder = input.placeholder;
+  let shown = false;
+  const timer = setTimeout(() => {
+    shown = true;
+    input.disabled = true;
+    input.placeholder = "Loading word list…";
+  }, LOADING_NOTICE_DELAY_MS);
+  return () => {
+    clearTimeout(timer);
+    if (!shown) return;
+    input.disabled = false;
+    input.placeholder = placeholder;
+    // Disabling it dropped the autofocus. Hand focus back, unless the user has
+    // since put it somewhere else (the help sheet, say).
+    if (document.activeElement === document.body) input.focus();
+  };
+}
 
 // Decide the platform-specific surface once at startup. `platform` is compiled
 // truth from the backend ("desktop" | "mobile" | "web"), so we never guess from

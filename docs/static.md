@@ -180,6 +180,19 @@ deduplication.
   list is part of the first download. That's fine for word lists the size of
   `words.txt`; a list of millions of entries is a real first-visit cost on a
   phone.
+- **The input locks and reads "Loading word list…" while the list loads**, but
+  only if that takes over 300 ms (`announceLoading` in `main.js`, gated on
+  `window.chaLoadsWordList` from `transport.js`). The delay is the point: a
+  reload from the service worker's cache is ready in well under that, and a
+  notice flashing up on every reload would be worse than none. The wait hangs
+  off `dict_status`; the worker answers `platform` without waiting, so `init()`
+  gets that far promptly.
+- **The web layout is pre-rendered.** `build.sh` stamps `class="web"` onto
+  `<body>` and unhides the ? button, which `main.js` would otherwise do only
+  once the worker answered `platform`: a visible moment after first paint, so
+  the input jumped from full width to its column. This build's platform is
+  always `"web"`, so the stamp is a build fact like the transport marker, not a
+  guess, and `test.mjs` checks it against the worker's answer.
 
 ## Deploying
 

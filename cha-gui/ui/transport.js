@@ -26,6 +26,14 @@ const wasmBuild = document.querySelector('meta[name="cha-transport"][content="wa
 // lives here; main.js reads it to choose live search vs explicit submit.
 window.chaRemote = !window.__TAURI__ && !wasmBuild;
 
+// Whether the word list loads inside this page, so dict_status can wait on it.
+// Only the worker does that: it fetches and loads the list on startup, and
+// holds every command but `platform` until it's done (see `ready` in
+// worker.js). The Tauri app loads its list before the window opens, and cha-web
+// before it listens.
+// main.js reads this to decide whether to say "Loading word list…".
+window.chaLoadsWordList = !!wasmBuild;
+
 function workerInvoke() {
   const worker = new Worker("worker.js");
   const pending = new Map();
