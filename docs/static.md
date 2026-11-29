@@ -57,6 +57,17 @@ Every icon is one a native app already ships, copied rather than resized so
 | iOS home screen (`apple-touch-icon`, 180 px) | iOS `AppIcon-60x60@3x`. iOS fills transparency with black, and this one is already full-bleed |
 | Manifest "maskable" (1024 px) | iOS `AppIcon-512@2x`, full-bleed |
 
+`apple-touch-icon` comes first in `head.html` on purpose. Firefox for iOS
+doesn't use WebKit's icon handling: it fetches the page itself and takes the
+**first** `link` whose `rel` contains "icon" (`FaviconURLFetcher.swift` in
+mozilla-mobile/firefox-ios). Putting the 180 px icon first gives it a sharp
+icon instead of the 32 px one. Every other browser picks among `rel="icon"`
+links by `sizes` and handles `apple-touch-icon` separately, so the order doesn't
+matter to them. Firefox for iOS also caches each site's icon, keyed by domain,
+including a generated letter placeholder when a lookup fails, so a device that
+visited before the icons existed keeps the placeholder until its cache is
+cleared or expires.
+
 A maskable icon gets cropped to the launcher's shape (often a circle), so its
 content must stay within 40% of the width from the centre. Thresholded at
 200 px, the glyph's furthest white pixel lands at exactly 0.400, so it survives
