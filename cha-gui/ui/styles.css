@@ -276,8 +276,25 @@ header {
    column of five-letter words is unreadable at that width. Scoped to body.web
    (the class main.js sets from the backend's `platform`) so the desktop and
    mobile app layouts stay byte-for-byte what they were. */
-body.web header > *,
-body.web #results {
+body.web header > * {
   max-width: 48em;
   margin-inline: auto;
+}
+
+/* #results is the scroll container, so capping its width would also cap the
+   scrollable area to the column (and park the scrollbar mid-window). Leave it
+   full width and center the column with padding instead: the content box comes
+   out exactly as wide as a 48em border-box with the usual 12px gutters, and
+   the max() keeps those gutters (and the safe-area insets) on narrow screens.
+   Padding percentages resolve against the containing block, i.e. the full
+   window width. */
+body.web #results {
+  padding-left: max(
+    calc(12px + env(safe-area-inset-left, 0px)),
+    calc((100% - 48em) / 2 + 12px)
+  );
+  padding-right: max(
+    calc(12px + env(safe-area-inset-right, 0px)),
+    calc((100% - 48em) / 2 + 12px)
+  );
 }
